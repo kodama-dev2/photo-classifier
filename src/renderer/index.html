@@ -97,8 +97,8 @@
           </fieldset>
 
           <div class="scan-actions">
-            <button type="button" class="btn primary glass-btn" id="scan-btn">Pindai</button>
-            <button type="button" class="btn glass-btn" id="cancel-btn" hidden>Batalkan</button>
+            <button type="button" class="btn btn-scan glass-btn" id="scan-btn">Pindai</button>
+            <button type="button" class="btn btn-danger glass-btn" id="cancel-btn" hidden>Batalkan</button>
           </div>
         </div>
       </section>
@@ -131,8 +131,6 @@
               <label><input type="radio" name="grid-cols" value="5" checked /><span>5</span></label>
               <label><input type="radio" name="grid-cols" value="10" /><span>10</span></label>
             </fieldset>
-            <button type="button" class="btn" id="exclude-small-btn" title="Kecualikan kartu 1 foto">Kecualikan kecil</button>
-            <button type="button" class="btn" id="exclude-large-btn" title="Kecualikan kartu ≥10 foto">Kecualikan besar</button>
             <button type="button" class="btn" id="undo-btn" hidden>Urungkan</button>
             <button type="button" class="link-btn" id="open-output-btn" hidden>Buka tujuan</button>
           </div>
@@ -160,8 +158,29 @@
 
     <div class="floating-actions" id="floating-actions" hidden>
       <p class="floating-hint" id="floating-hint"></p>
-      <button type="button" class="btn" id="merge-btn" hidden>Gabungkan</button>
-      <button type="button" class="btn primary glass-btn" id="apply-btn">Terapkan</button>
+      <button type="button" class="btn btn-merge glass-btn" id="merge-btn" hidden>Gabungkan</button>
+      <button type="button" class="btn btn-apply glass-btn" id="apply-btn" data-action="move">Terapkan</button>
+    </div>
+
+    <div class="work-modal" id="work-modal" hidden aria-hidden="true">
+      <div class="work-modal-card" role="dialog" aria-modal="true" aria-labelledby="work-modal-title">
+        <div class="work-modal-icon" id="work-modal-icon" aria-hidden="true">
+          <span class="work-spinner"></span>
+          <svg class="work-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M20 6 9 17l-5-5" />
+          </svg>
+          <svg class="work-error" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round">
+            <path d="M18 6 6 18M6 6l12 12" />
+          </svg>
+        </div>
+        <h2 id="work-modal-title">Memindahkan…</h2>
+        <p class="work-modal-text" id="work-modal-text">Menyiapkan file</p>
+        <p class="work-modal-count" id="work-modal-count"></p>
+        <div class="work-modal-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="work-modal-bar">
+          <span id="work-modal-fill"></span>
+        </div>
+        <button type="button" class="btn btn-ok glass-btn" id="work-modal-ok" hidden>OK</button>
+      </div>
     </div>
 
     <script src="renderer.js"></script>

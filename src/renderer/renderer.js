@@ -1,7 +1,8 @@
 const THEME_KEY = 'photo-classifier-theme';
 const VIEW_KEY = 'photo-classifier-view';
 const GRID_COLS_KEY = 'photo-classifier-grid-cols';
-const LARGE_PHOTO_MIN = 10;
+
+const EXCLUDE_ICON = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>`;
 
 const state = {
   inputDir: null,
@@ -32,8 +33,13 @@ const els = {
   mergeBtn: document.getElementById('merge-btn'),
   floatingActions: document.getElementById('floating-actions'),
   floatingHint: document.getElementById('floating-hint'),
-  excludeSmallBtn: document.getElementById('exclude-small-btn'),
-  excludeLargeBtn: document.getElementById('exclude-large-btn'),
+  workModal: document.getElementById('work-modal'),
+  workModalTitle: document.getElementById('work-modal-title'),
+  workModalText: document.getElementById('work-modal-text'),
+  workModalCount: document.getElementById('work-modal-count'),
+  workModalBar: document.getElementById('work-modal-bar'),
+  workModalFill: document.getElementById('work-modal-fill'),
+  workModalOk: document.getElementById('work-modal-ok'),
   progressWrap: document.getElementById('progress-wrap'),
   progressText: document.getElementById('progress-text'),
   progressCount: document.getElementById('progress-count'),
@@ -121,10 +127,6 @@ function findCluster(id) {
   return state.plan?.clusters.find((cluster) => cluster.id === id) || null;
 }
 
-function photoCount(cluster) {
-  return (cluster.filePaths || cluster.sampleFiles || []).length;
-}
-
 function kindLabel(file, clusters) {
   if (file.kind === 'failed') return '_failed';
   if (file.kind === 'no_face') return '_no_face';
@@ -209,8 +211,8 @@ function syncCardPickState(card) {
   if (checkbox) checkbox.checked = picked;
   const excludeBtn = card.querySelector('.exclude-btn');
   if (excludeBtn) {
-    excludeBtn.textContent = excluded ? 'Dikecualikan' : 'Kecualikan';
     excludeBtn.setAttribute('aria-pressed', String(excluded));
+    excludeBtn.title = excluded ? 'Batalkan kecualikan' : 'Kecualikan (tetap folder asli)';
   }
 }
 
@@ -281,12 +283,17 @@ function renderCandidates(plan) {
         <div class="candidate-head">
           <input type="checkbox" data-merge-id="${escapeHtml(cluster.id)}" ${picked ? 'checked' : ''} aria-label="Pilih untuk digabung" />
           <input class="candidate-name" data-cluster-id="${escapeHtml(cluster.id)}" value="${escapeHtml(cluster.name)}" />
-          <button type="button" class="exclude-btn" data-exclude-id="${escapeHtml(cluster.id)}" aria-pressed="${excluded}">
-            ${excluded ? 'Dikecualikan' : 'Kecualikan'}
-          </button>
           <span class="candidate-count">${cluster.faceCount} wajah · ${files.length} foto</span>
         </div>
         <div class="candidate-hero">
+          <button
+            type="button"
+            class="exclude-btn"
+            data-exclude-id="${escapeHtml(cluster.id)}"
+            aria-label="${excluded ? 'Batalkan kecualikan' : 'Kecualikan (tetap folder asli)'}"
+            title="${excluded ? 'Batalkan kecualikan' : 'Kecualikan (tetap folder asli)'}"
+            aria-pressed="${excluded}"
+          >${EXCLUDE_ICON}</button>
           ${selectedFile ? `
             <img src="${escapeHtml(mediaUrl(selectedFile.src))}" alt="${escapeHtml(selectedFile.name)}" />
             <span class="hero-file">${escapeHtml(selectedFile.name)}</span>
@@ -364,9 +371,64 @@ function renderPlan(plan) {
   updateFloatingUi();
 }
 
+function syncApplyButtonTone() {
+  const action = selectedValue('action');
+  els.applyBtn.dataset.action = action;
+  els.applyBtn.textContent = action === 'copy' ? 'Terapkan salin' : 'Terapkan pindah';
+}
+
+function openWorkModal(action) {
+  const isCopy = action === 'copy';
+  els.workModal.hidden = false;
+  els.workModal.setAttribute('aria-hidden', 'false');
+  els.workModal.dataset.state = 'loading';
+  els.workModal.dataset.action = isCopy ? 'copy' : 'move';
+  els.workModalTitle.textContent = isCopy ? 'Menyalin…' : 'Memindahkan…';
+  els.workModalText.textContent = 'Menyiapkan file';
+  els.workModalCount.textContent = '';
+  els.workModalFill.style.width = '0%';
+  els.workModalBar.setAttribute('aria-valuenow', '0');
+  els.workModalOk.hidden = true;
+}
+
+function updateWorkModalProgress(data) {
+  if (!data || els.workModal.hidden || els.workModal.dataset.state !== 'loading') return;
+  const current = data.current || 0;
+  const total = data.total || 1;
+  const pct = Math.round((current / total) * 100);
+  els.workModalText.textContent = shortPath(data.file, 'Memproses…');
+  els.workModalCount.textContent = `${current} / ${total}`;
+  els.workModalFill.style.width = `${pct}%`;
+  els.workModalBar.setAttribute('aria-valuenow', String(pct));
+}
+
+function finishWorkModal({ ok, title, detail }) {
+  els.workModal.hidden = false;
+  els.workModal.setAttribute('aria-hidden', 'false');
+  els.workModal.dataset.state = ok ? 'done' : 'error';
+  els.workModalTitle.textContent = title;
+  els.workModalText.textContent = detail || '';
+  els.workModalCount.textContent = '';
+  els.workModalFill.style.width = '100%';
+  els.workModalOk.hidden = false;
+  els.workModalOk.focus();
+}
+
+function closeWorkModal() {
+  els.workModal.hidden = true;
+  els.workModal.setAttribute('aria-hidden', 'true');
+  els.workModal.dataset.state = '';
+  els.workModalOk.hidden = true;
+}
+
 function setProgress(data) {
   if (!data) {
     els.progressWrap.hidden = true;
+    return;
+  }
+  if (data.phase === 'apply') {
+    els.progressWrap.hidden = true;
+    updateWorkModalProgress(data);
     return;
   }
   els.progressWrap.hidden = false;
@@ -394,25 +456,6 @@ async function pick(which, title, fallback) {
   el.title = dir;
 }
 
-function excludeBySize(kind) {
-  if (!state.plan) return;
-  let n = 0;
-  for (const cluster of state.plan.clusters) {
-    const count = photoCount(cluster);
-    const match = kind === 'small' ? count <= 1 : count >= LARGE_PHOTO_MIN;
-    if (!match) continue;
-    state.excludeIds.add(cluster.id);
-    setMergePicked(cluster.id, false);
-    n += 1;
-  }
-  updateMergeUi();
-  showMessage(
-    n
-      ? `${n} kartu ${kind === 'small' ? 'kecil' : 'besar'} dikecualikan — tetap di folder asli saat Terapkan.`
-      : `Tidak ada kartu ${kind === 'small' ? 'kecil (1 foto)' : `besar (≥${LARGE_PHOTO_MIN} foto)`}.`
-  );
-}
-
 applyTheme(localStorage.getItem(THEME_KEY) || 'system');
 setView(state.view);
 setGridCols(state.gridCols);
@@ -426,9 +469,6 @@ for (const input of document.querySelectorAll('input[name="grid-cols"]')) {
     if (input.checked) setGridCols(input.value);
   });
 }
-
-els.excludeSmallBtn.addEventListener('click', () => excludeBySize('small'));
-els.excludeLargeBtn.addEventListener('click', () => excludeBySize('large'));
 
 els.candidateGrid.addEventListener('click', (event) => {
   const excludeBtn = event.target.closest('.exclude-btn');
@@ -621,6 +661,8 @@ els.applyBtn.addEventListener('click', async () => {
   }
   if (!state.plan) return;
   showMessage('');
+  const isCopy = opts.action === 'copy';
+  openWorkModal(opts.action);
   setBusy(true);
   const result = await window.api.apply({
     outputDir: opts.outputDir,
@@ -631,7 +673,11 @@ els.applyBtn.addEventListener('click', async () => {
   setBusy(false);
   setProgress(null);
   if (!result.ok) {
-    showMessage(result.error || 'Gagal menerapkan.', true);
+    finishWorkModal({
+      ok: false,
+      title: isCopy ? 'Penyalinan gagal' : 'Pemindahan gagal',
+      detail: result.error || 'Gagal menerapkan.'
+    });
     return;
   }
   state.lastOutput = opts.outputDir;
@@ -642,12 +688,21 @@ els.applyBtn.addEventListener('click', async () => {
   const bits = [];
   if (errorCount) bits.push(`${errorCount} error`);
   if (skipped) bits.push(`${skipped} dikecualikan`);
-  showMessage(
-    bits.length
-      ? `Selesai dengan ${bits.join(', ')}.${errorCount ? ' Cek errors.log.' : ''}`
+  finishWorkModal({
+    ok: true,
+    title: isCopy ? 'Penyalinan selesai' : 'Pemindahan selesai',
+    detail: bits.length
+      ? bits.join(' · ') + (errorCount ? ' · cek errors.log' : '')
       : 'File sudah dikelompokkan.'
-  );
+  });
 });
+
+els.workModalOk.addEventListener('click', closeWorkModal);
+
+for (const input of document.querySelectorAll('input[name="action"]')) {
+  input.addEventListener('change', syncApplyButtonTone);
+}
+syncApplyButtonTone();
 
 els.undoBtn.addEventListener('click', async () => {
   setBusy(true);
