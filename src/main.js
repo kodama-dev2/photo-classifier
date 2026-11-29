@@ -3,10 +3,19 @@ const fs = require('fs');
 const path = require('path');
 const { pathToFileURL } = require('url');
 const { Worker } = require('worker_threads');
-const { listPhotos, classifyPhotos, mergeClusters, applyMoves, undoMoves } = require('./sorter');
+const {
+  listPhotos,
+  listReferenceSamples,
+  resolveReferencePeople,
+  classifyPhotos,
+  mergeClusters,
+  applyMoves,
+  undoMoves
+} = require('./sorter');
 const { checkForUpdate, downloadUpdate } = require('./updater');
 const {
   listCultures,
+  listChildFolders,
   buildRenamePlan,
   applyRenamePlan,
   undoRename,
@@ -210,16 +219,14 @@ ipcMain.handle('reveal', async (_event, targetPath) => {
 
 async function loadReferences(referenceDir) {
   if (!referenceDir) return [];
-  const entries = await fs.promises.readdir(referenceDir, { withFileTypes: true });
+  const resolved = await resolveReferencePeople(referenceDir);
   const people = [];
-  const dirs = entries.filter((entry) => entry.isDirectory() && !entry.name.startsWith('.'));
-
+  const totalPhotos = resolved.reduce((sum, person) => sum + person.photos.length, 0) || 1;
   let current = 0;
-  for (const entry of dirs) {
-    const personDir = path.join(referenceDir, entry.name);
-    const photos = await listPhotos(personDir);
+
+  for (const person of resolved) {
     const descriptors = [];
-    for (const filePath of photos) {
+    for (const filePath of person.photos) {
       if (cancelRequested) break;
       const result = await describeFile(filePath);
       if (result.ok) descriptors.push(...result.faces);
@@ -227,13 +234,13 @@ async function loadReferences(referenceDir) {
       sendProgress({
         phase: 'references',
         current,
-        total: Math.max(photos.length, 1),
+        total: totalPhotos,
         file: filePath,
-        person: entry.name
+        person: person.name
       });
     }
     if (descriptors.length) {
-      people.push({ name: entry.name, descriptors });
+      people.push({ name: person.name, descriptors });
     }
   }
   return people;
@@ -300,6 +307,34 @@ ipcMain.handle('reclassify', async (_event, options) => {
   return { ok: true, plan: lastPlan };
 });
 
+ipcMain.handle('peek-confidence', async (_event, options) => {
+  try {
+    if (!lastFileResults.length) {
+      return { ok: false, error: 'Belum ada hasil pindai untuk skor' };
+    }
+    const plan = classifyPhotos(lastFileResults, {
+      threshold: options?.threshold ?? lastPlan?.threshold,
+      groupMode: options?.groupMode || lastPlan?.groupMode || 'group',
+      references: lastReferences
+    });
+    const bySrc = {};
+    for (const file of plan.files || []) {
+      const values = Object.values(file.confidenceByCluster || {}).map(Number).filter(Number.isFinite);
+      if (values.length) bySrc[file.src] = Math.max(...values);
+    }
+    for (const cluster of plan.clusters || []) {
+      for (const [src, conf] of Object.entries(cluster.confidenceByFile || {})) {
+        const n = Number(conf);
+        if (!Number.isFinite(n)) continue;
+        bySrc[src] = Math.max(bySrc[src] || 0, n);
+      }
+    }
+    return { ok: true, bySrc };
+  } catch (err) {
+    return { ok: false, error: err.message };
+  }
+});
+
 ipcMain.handle('merge-clusters', async (_event, options) => {
   if (!lastPlan) return { ok: false, error: 'Belum ada hasil pindai' };
   const result = mergeClusters(lastPlan, options.clusterIds || [], options.name || '');
@@ -359,9 +394,38 @@ ipcMain.handle('undo', async () => {
 
 ipcMain.handle('list-cultures', () => ({ ok: true, cultures: listCultures() }));
 
+ipcMain.handle('list-reference-preview', async (_event, options) => {
+  try {
+    if (!options?.dir) return { ok: false, error: 'Folder referensi belum dipilih' };
+    const samples = await listReferenceSamples(options.dir, options?.limit || 5);
+    return { ok: true, samples, count: samples.length };
+  } catch (err) {
+    return { ok: false, error: err.message };
+  }
+});
+
+ipcMain.handle('list-subfolders', async (_event, options) => {
+  try {
+    if (!options?.dir) return { ok: false, error: 'Folder belum dipilih' };
+    const folders = await listChildFolders(options.dir);
+    return {
+      ok: true,
+      count: folders.length,
+      names: folders.map((item) => path.basename(item))
+    };
+  } catch (err) {
+    return { ok: false, error: err.message };
+  }
+});
+
 ipcMain.handle('sample-names', async (_event, options) => {
   try {
-    const names = sampleNames(options?.cultureId || 'indonesia', options?.count || 24);
+    const cultureIds = options?.cultureIds || options?.cultureId || ['indonesia'];
+    const names = sampleNames(
+      cultureIds,
+      options?.count || 6,
+      Boolean(options?.mixMode)
+    );
     return { ok: true, names };
   } catch (err) {
     return { ok: false, error: err.message };

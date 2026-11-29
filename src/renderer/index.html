@@ -50,6 +50,16 @@
       <section class="sheet sheet-setup" aria-labelledby="setup-title">
         <h2 id="setup-title" class="sr-only">Pengaturan</h2>
 
+        <div class="reference-block">
+          <label class="field">
+            <span class="label">Orang tertarget <em>opsional</em></span>
+            <button type="button" class="path-btn" id="pick-reference">
+              <span id="reference-path" class="path">Folder orang, atau induk berisi subfolder per orang</span>
+            </button>
+          </label>
+          <div class="reference-thumbs" id="reference-thumbs" hidden></div>
+        </div>
+
         <div class="folder-row">
           <label class="field">
             <span class="label">Sumber</span>
@@ -70,26 +80,17 @@
               </fieldset>
             </div>
           </div>
-
-          <label class="field">
-            <span class="label">Referensi <em>opsional</em></span>
-            <button type="button" class="path-btn" id="pick-reference">
-              <span id="reference-path" class="path">Subfolder per orang</span>
-            </button>
-          </label>
         </div>
 
         <div class="tune-row">
           <label class="field grow threshold-field" for="threshold">
-            <span class="threshold-head">
-              <span class="label">Ambang kecocokan</span>
-              <span class="threshold-chip" id="threshold-value" aria-live="polite">0.58</span>
-            </span>
+            <span class="label">Ambang kecocokan</span>
             <span class="threshold-track">
               <input id="threshold" type="range" min="0.40" max="0.72" step="0.01" value="0.58" />
-              <span class="threshold-ends" aria-hidden="true">
-                <span>Longgar</span>
-                <span>Ketat</span>
+              <span class="threshold-ends">
+                <span aria-hidden="true">Longgar</span>
+                <span class="threshold-chip" id="threshold-value" aria-live="polite">0.58</span>
+                <span aria-hidden="true">Ketat</span>
               </span>
             </span>
           </label>
@@ -118,8 +119,6 @@
           <span id="progress-fill"></span>
         </div>
       </section>
-
-      <p id="message" class="message" hidden role="status"></p>
 
       <section class="sheet results" id="results" hidden>
         <div class="results-bar">
@@ -164,62 +163,84 @@
 
       <div id="mode-namer-panel" hidden>
         <section class="sheet sheet-namer" aria-labelledby="namer-title">
-          <div class="namer-head">
-            <div>
-              <h2 id="namer-title">Nama otomatis</h2>
-              <p class="namer-sub">Format <code>{first} {last}</code> · tiap bagian 2–5 suku kata acak · unik dalam satu batch</p>
-            </div>
+          <h2 id="namer-title">Nama otomatis</h2>
+
+          <div class="field">
+            <span class="label">Folder induk</span>
+            <button type="button" class="path-btn path-btn-namer" id="pick-namer-dir">
+              <span class="path-btn-main">
+                <span id="namer-dir-path" class="path">Pilih folder yang berisi subfolder</span>
+                <span class="namer-folder-meta" id="namer-folder-meta" hidden></span>
+              </span>
+            </button>
           </div>
 
-          <div class="folder-row">
-            <label class="field grow">
-              <span class="label">Folder foto</span>
-              <button type="button" class="path-btn" id="pick-namer-dir">
-                <span id="namer-dir-path" class="path">Pilih folder yang berisi foto</span>
-              </button>
-            </label>
-            <label class="field">
+          <div class="namer-style-row">
+            <div class="field namer-cultures">
               <span class="label">Gaya nama</span>
-              <select id="namer-culture" class="select-input" aria-label="Gaya nama"></select>
-            </label>
+              <div class="multi-dd" id="namer-culture-dd">
+                <button type="button" class="multi-dd-trigger" id="namer-culture-trigger" aria-haspopup="listbox" aria-expanded="false">
+                  <span id="namer-culture-summary">Indonesia</span>
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+                </button>
+                <div class="multi-dd-menu" id="namer-culture" hidden role="listbox" aria-multiselectable="true"></div>
+              </div>
+              <div class="namer-mix-row" id="namer-mix-row" hidden>
+                <label class="namer-mix-option">
+                  <input type="radio" name="namer-mix" id="namer-mix-single" value="single" checked />
+                  <span>Satu nama · satu gaya</span>
+                </label>
+                <label class="namer-mix-option">
+                  <input type="radio" name="namer-mix" id="namer-mix-blend" value="mix" />
+                  <span>Mix depan · belakang</span>
+                </label>
+              </div>
+            </div>
+            <div class="namer-samples-side">
+              <span class="label">Contoh</span>
+              <div class="namer-sample-list" id="namer-sample-grid"></div>
+            </div>
           </div>
 
           <div class="namer-options">
-            <label class="switch-field">
-              <input type="checkbox" id="namer-use-number" checked />
-              <span>Nomor di depan</span>
-            </label>
-            <label class="field compact">
-              <span class="label">Mulai dari</span>
-              <input type="number" id="namer-start" class="number-input" min="0" value="1" />
-            </label>
-            <label class="switch-field">
-              <input type="checkbox" id="namer-use-letter" />
-              <span>Prefix huruf</span>
-            </label>
-            <label class="field compact">
-              <span class="label">Huruf</span>
-              <input type="text" id="namer-letter" class="letter-input" maxlength="1" value="X" />
-            </label>
-            <p class="namer-example" id="namer-example">Contoh: 001 Aruna Trunojoyo</p>
+            <div class="prefix-shell" data-for="number">
+              <label class="prefix-check" title="Pakai nomor">
+                <input type="checkbox" id="namer-use-number" checked />
+              </label>
+              <input type="number" id="namer-start" class="number-input" min="0" value="1" aria-label="Mulai nomor" />
+            </div>
+            <div class="prefix-shell" data-for="letter">
+              <label class="prefix-check" title="Pakai huruf">
+                <input type="checkbox" id="namer-use-letter" />
+              </label>
+              <input type="text" id="namer-letter" class="letter-input" maxlength="1" value="X" aria-label="Huruf prefix" />
+            </div>
+            <p class="namer-example" id="namer-example">001 Citra Utami</p>
           </div>
 
           <div class="namer-actions">
-            <button type="button" class="btn glass-btn" id="namer-sample-btn">Lihat contoh nama</button>
-            <button type="button" class="btn btn-scan glass-btn" id="namer-preview-btn">Generate pratinjau</button>
-            <button type="button" class="btn btn-apply glass-btn" id="namer-apply-btn" data-action="move" disabled>Terapkan rename</button>
-            <button type="button" class="btn glass-btn" id="namer-undo-btn" hidden>Urungkan rename</button>
+            <button type="button" class="btn glass-btn" id="namer-undo-btn" hidden>Urungkan</button>
+            <button type="button" class="btn btn-scan glass-btn" id="namer-run-btn">Generate pratinjau</button>
           </div>
         </section>
+      </div>
 
-        <section class="sheet namer-results" id="namer-results" hidden>
-          <div class="results-bar">
-            <div>
-              <h2>Pratinjau nama</h2>
-              <p class="stats" id="namer-stats"></p>
-            </div>
+      <p id="message" class="message" hidden role="status"></p>
+    </div>
+
+    <div class="namer-drawer" id="namer-drawer" hidden aria-hidden="true">
+      <button type="button" class="namer-drawer-backdrop" id="namer-drawer-close" aria-label="Tutup"></button>
+      <aside class="namer-drawer-panel" role="dialog" aria-modal="true" aria-labelledby="namer-drawer-title">
+        <div class="namer-drawer-head">
+          <div>
+            <h2 id="namer-drawer-title">Pratinjau</h2>
+            <p class="stats" id="namer-stats"></p>
           </div>
-          <div class="namer-sample-grid" id="namer-sample-grid" hidden></div>
+          <button type="button" class="icon-btn" id="namer-drawer-x" aria-label="Tutup">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+          </button>
+        </div>
+        <div class="namer-drawer-body">
           <table class="file-table namer-table">
             <thead>
               <tr>
@@ -229,8 +250,33 @@
             </thead>
             <tbody id="namer-rows"></tbody>
           </table>
-        </section>
-      </div>
+        </div>
+        <div class="namer-drawer-foot">
+          <button type="button" class="btn glass-btn" id="namer-drawer-cancel">Batal</button>
+          <button type="button" class="btn btn-apply glass-btn" id="namer-apply-btn" data-action="move">Terapkan</button>
+        </div>
+      </aside>
+    </div>
+
+    <div class="person-drawer" id="person-drawer" hidden aria-hidden="true">
+      <button type="button" class="person-drawer-backdrop" id="person-drawer-close" aria-label="Tutup"></button>
+      <aside class="person-drawer-panel" role="dialog" aria-modal="true" aria-labelledby="person-drawer-title">
+        <div class="person-drawer-head">
+          <div>
+            <h2 id="person-drawer-title">Foto orang</h2>
+            <p class="stats" id="person-drawer-stats"></p>
+          </div>
+          <button type="button" class="icon-btn" id="person-drawer-x" aria-label="Tutup">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+          </button>
+        </div>
+        <div class="person-drawer-body">
+          <div class="person-photo-grid" id="person-photo-grid"></div>
+        </div>
+        <div class="person-drawer-foot">
+          <p class="person-drawer-hint">X = lepas dari orang ini → masuk <code>_unknown</code></p>
+        </div>
+      </aside>
     </div>
 
     <div class="floating-actions" id="floating-actions" hidden>

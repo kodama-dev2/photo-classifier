@@ -153,11 +153,11 @@ function clusterFaces(allFaces, threshold) {
       }
     }
     if (best && bestDist <= threshold) {
-      best.members.push(face);
+      best.members.push({ ...face, joinDistance: bestDist });
       best.centroid = averageDescriptor(best.members);
     } else {
       clusters.push({
-        members: [face],
+        members: [{ ...face, joinDistance: 0 }],
         centroid: face.descriptor.slice()
       });
     }
@@ -206,12 +206,20 @@ function buildStats(files) {
   return stats;
 }
 
-function fileEntry(src, kind, clusterIds, error) {
+function confidenceFromDistance(distance, threshold) {
+  const t = Math.max(Number(threshold) || 0.58, 0.05);
+  if (!Number.isFinite(distance)) return null;
+  const ratio = Math.min(Math.max(distance / t, 0), 1.6);
+  return Math.max(1, Math.min(99, Math.round(100 - ratio * 55)));
+}
+
+function fileEntry(src, kind, clusterIds, error, confidenceByCluster) {
   return {
     src,
     name: path.basename(src),
     kind,
     clusterIds,
+    confidenceByCluster: confidenceByCluster || {},
     error: error || null
   };
 }
@@ -229,7 +237,13 @@ function classifyByClustering(fileResults, threshold, groupMode) {
   const faceOwner = new Map();
   for (const cluster of clusters) {
     for (const member of cluster.members) {
-      faceOwner.set(`${member.filePath}#${member.faceIndex}`, cluster.id);
+      const dist = Number.isFinite(member.joinDistance)
+        ? member.joinDistance
+        : euclideanDistance(member.descriptor, cluster.centroid);
+      faceOwner.set(`${member.filePath}#${member.faceIndex}`, {
+        id: cluster.id,
+        distance: dist
+      });
     }
   }
 
@@ -238,14 +252,26 @@ function classifyByClustering(fileResults, threshold, groupMode) {
     if (!result.faces.length) return fileEntry(result.filePath, 'no_face', []);
 
     const ids = [];
+    const confidenceByCluster = {};
     result.faces.forEach((_descriptor, faceIndex) => {
-      const id = faceOwner.get(`${result.filePath}#${faceIndex}`);
-      if (id && !ids.includes(id)) ids.push(id);
+      const owned = faceOwner.get(`${result.filePath}#${faceIndex}`);
+      if (!owned) return;
+      if (!ids.includes(owned.id)) ids.push(owned.id);
+      const conf = confidenceFromDistance(owned.distance, threshold);
+      if (conf != null) {
+        confidenceByCluster[owned.id] = Math.max(confidenceByCluster[owned.id] || 0, conf);
+      }
     });
 
-    if (ids.length === 1) return fileEntry(result.filePath, 'person', ids);
+    if (ids.length === 1) return fileEntry(result.filePath, 'person', ids, null, confidenceByCluster);
     if (ids.length > 1) {
-      return fileEntry(result.filePath, groupMode === 'copy-each' ? 'person' : 'group', ids);
+      return fileEntry(
+        result.filePath,
+        groupMode === 'copy-each' ? 'person' : 'group',
+        ids,
+        null,
+        confidenceByCluster
+      );
     }
     return fileEntry(result.filePath, 'unknown', []);
   });
@@ -253,14 +279,25 @@ function classifyByClustering(fileResults, threshold, groupMode) {
   return {
     mode: 'cluster',
     groupMode,
+    threshold,
     clusters: clusters.map((cluster) => {
       const filePaths = [...new Set(cluster.members.map((member) => member.filePath))];
+      const confidenceByFile = {};
+      for (const member of cluster.members) {
+        const dist = Number.isFinite(member.joinDistance)
+          ? member.joinDistance
+          : euclideanDistance(member.descriptor, cluster.centroid);
+        const conf = confidenceFromDistance(dist, threshold);
+        if (conf == null) continue;
+        confidenceByFile[member.filePath] = Math.max(confidenceByFile[member.filePath] || 0, conf);
+      }
       return {
         id: cluster.id,
         name: cluster.name,
         faceCount: cluster.members.length,
         filePaths,
-        sampleFiles: filePaths.slice(0, 3)
+        sampleFiles: filePaths.slice(0, 3),
+        confidenceByFile
       };
     }),
     files,
@@ -273,7 +310,9 @@ function classifyWithReferences(fileResults, people, threshold, groupMode) {
     id: `ref-${index + 1}`,
     name: person.name,
     faceCount: 0,
-    sampleFiles: []
+    sampleFiles: [],
+    filePaths: [],
+    confidenceByFile: {}
   }));
   const idByName = new Map(clusters.map((cluster) => [cluster.name, cluster.id]));
 
@@ -282,22 +321,40 @@ function classifyWithReferences(fileResults, people, threshold, groupMode) {
     if (!result.faces.length) return fileEntry(result.filePath, 'no_face', []);
 
     const names = [];
+    const confidenceByCluster = {};
     for (const descriptor of result.faces) {
       const match = findBestMatch(descriptor, people, threshold);
-      if (match.label !== 'unknown' && !names.includes(match.label)) {
-        names.push(match.label);
-        const cluster = clusters.find((item) => item.name === match.label);
-        if (cluster) {
-          cluster.faceCount += 1;
-          if (cluster.sampleFiles.length < 3) cluster.sampleFiles.push(result.filePath);
-        }
+      if (match.label === 'unknown') continue;
+      if (!names.includes(match.label)) names.push(match.label);
+      const cluster = clusters.find((item) => item.name === match.label);
+      if (!cluster) continue;
+      cluster.faceCount += 1;
+      if (!cluster.filePaths.includes(result.filePath)) cluster.filePaths.push(result.filePath);
+      if (cluster.sampleFiles.length < 3 && !cluster.sampleFiles.includes(result.filePath)) {
+        cluster.sampleFiles.push(result.filePath);
+      }
+      const conf = confidenceFromDistance(match.distance, threshold);
+      if (conf != null) {
+        confidenceByCluster[cluster.id] = Math.max(confidenceByCluster[cluster.id] || 0, conf);
+        cluster.confidenceByFile[result.filePath] = Math.max(
+          cluster.confidenceByFile[result.filePath] || 0,
+          conf
+        );
       }
     }
 
     const clusterIds = names.map((name) => idByName.get(name)).filter(Boolean);
-    if (names.length === 1) return fileEntry(result.filePath, 'person', clusterIds);
-    if (names.length > 1) {
-      return fileEntry(result.filePath, groupMode === 'copy-each' ? 'person' : 'group', clusterIds);
+    if (clusterIds.length === 1) {
+      return fileEntry(result.filePath, 'person', clusterIds, null, confidenceByCluster);
+    }
+    if (clusterIds.length > 1) {
+      return fileEntry(
+        result.filePath,
+        groupMode === 'copy-each' ? 'person' : 'group',
+        clusterIds,
+        null,
+        confidenceByCluster
+      );
     }
     return fileEntry(result.filePath, 'unknown', []);
   });
@@ -305,9 +362,10 @@ function classifyWithReferences(fileResults, people, threshold, groupMode) {
   return {
     mode: 'reference',
     groupMode,
+    threshold,
     clusters: clusters.map((cluster) => ({
       ...cluster,
-      filePaths: [...new Set(cluster.sampleFiles || [])]
+      filePaths: [...new Set(cluster.filePaths || [])]
     })),
     files,
     stats: buildStats(files)
@@ -356,6 +414,12 @@ function mergeClusters(plan, clusterIds, name) {
   const mergedName = (name && String(name).trim()) || keep.name;
   const filePaths = [...new Set(selected.flatMap((cluster) => cluster.filePaths || cluster.sampleFiles || []))];
   const faceCount = selected.reduce((sum, cluster) => sum + (cluster.faceCount || 0), 0);
+  const confidenceByFile = {};
+  for (const cluster of selected) {
+    for (const [src, conf] of Object.entries(cluster.confidenceByFile || {})) {
+      confidenceByFile[src] = Math.max(confidenceByFile[src] || 0, conf);
+    }
+  }
 
   const clusters = plan.clusters
     .filter((cluster) => !mergeSet.has(cluster.id) || cluster.id === keepId)
@@ -366,18 +430,27 @@ function mergeClusters(plan, clusterIds, name) {
         name: mergedName,
         faceCount,
         filePaths,
-        sampleFiles: filePaths.slice(0, 3)
+        sampleFiles: filePaths.slice(0, 3),
+        confidenceByFile
       };
     });
 
   const files = rebuildFileKinds(
     plan.files.map((file) => {
       const mapped = [];
+      const confidenceByCluster = { ...(file.confidenceByCluster || {}) };
       for (const id of file.clusterIds) {
         const next = mergeSet.has(id) ? keepId : id;
         if (!mapped.includes(next)) mapped.push(next);
+        if (mergeSet.has(id) && id !== keepId) {
+          const conf = confidenceByCluster[id];
+          if (conf != null) {
+            confidenceByCluster[keepId] = Math.max(confidenceByCluster[keepId] || 0, conf);
+          }
+          delete confidenceByCluster[id];
+        }
       }
-      return { ...file, clusterIds: mapped };
+      return { ...file, clusterIds: mapped, confidenceByCluster };
     }),
     plan.groupMode || 'group'
   );
@@ -553,9 +626,62 @@ async function undoMoves(log) {
   return { undone: undone.length, failed };
 }
 
+/**
+ * Reference folder shapes:
+ * 1) Parent with subfolders per person (Andi/, Siti/, …)
+ * 2) Flat folder of photos → one person named after the folder
+ */
+async function resolveReferencePeople(dir) {
+  if (!dir) return [];
+  const root = path.resolve(dir);
+  let entries;
+  try {
+    entries = await fs.promises.readdir(root, { withFileTypes: true });
+  } catch (err) {
+    throw new Error(err.message || 'Gagal baca folder referensi');
+  }
+
+  const subdirs = entries
+    .filter((entry) => entry.isDirectory() && !entry.name.startsWith('.'))
+    .sort((a, b) => a.name.localeCompare(b.name));
+
+  const fromSubs = [];
+  for (const entry of subdirs) {
+    const personDir = path.join(root, entry.name);
+    const photos = await listPhotos(personDir);
+    if (!photos.length) continue;
+    fromSubs.push({ name: entry.name, dir: personDir, photos });
+  }
+  if (fromSubs.length) return fromSubs;
+
+  const photos = await listPhotos(root);
+  if (!photos.length) return [];
+  return [{ name: path.basename(root), dir: root, photos }];
+}
+
+async function listReferenceSamples(dir, limit = 5) {
+  const people = await resolveReferencePeople(dir);
+  if (!people.length) return [];
+
+  // One person folder: show up to N thumbs of that person.
+  if (people.length === 1) {
+    return people[0].photos.slice(0, limit).map((photoPath) => ({
+      name: people[0].name,
+      path: photoPath
+    }));
+  }
+
+  return people.slice(0, limit).map((person) => ({
+    name: person.name,
+    path: person.photos[0]
+  }));
+}
+
 module.exports = {
   SPECIAL_FOLDERS,
   listPhotos,
+  listReferenceSamples,
+  resolveReferencePeople,
   classifyPhotos,
   mergeClusters,
   applyMoves,

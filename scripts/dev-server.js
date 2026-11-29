@@ -11,6 +11,8 @@ const { Worker } = require('worker_threads');
 
 const {
   listPhotos,
+  listReferenceSamples,
+  resolveReferencePeople,
   classifyPhotos,
   mergeClusters,
   applyMoves,
@@ -18,6 +20,7 @@ const {
 } = require('../src/sorter');
 const {
   listCultures,
+  listChildFolders,
   buildRenamePlan,
   applyRenamePlan,
   undoRename,
@@ -167,27 +170,27 @@ function pickDirNative(title) {
 
 async function loadReferences(referenceDir) {
   if (!referenceDir) return [];
-  const entries = await fs.promises.readdir(referenceDir, { withFileTypes: true });
+  const resolved = await resolveReferencePeople(referenceDir);
   const people = [];
-  const dirs = entries.filter((entry) => entry.isDirectory() && !entry.name.startsWith('.'));
+  const totalPhotos = resolved.reduce((sum, person) => sum + person.photos.length, 0) || 1;
+  let current = 0;
 
-  for (const entry of dirs) {
-    const personDir = path.join(referenceDir, entry.name);
-    const photos = await listPhotos(personDir);
+  for (const person of resolved) {
     const descriptors = [];
-    for (const filePath of photos) {
+    for (const filePath of person.photos) {
       if (cancelRequested) break;
       const result = await describeFile(filePath);
       if (result.ok) descriptors.push(...result.faces);
+      current += 1;
       sendProgress({
         phase: 'references',
-        current: descriptors.length,
-        total: Math.max(photos.length, 1),
+        current,
+        total: totalPhotos,
         file: filePath,
-        person: entry.name
+        person: person.name
       });
     }
-    if (descriptors.length) people.push({ name: entry.name, descriptors });
+    if (descriptors.length) people.push({ name: person.name, descriptors });
   }
   return people;
 }
@@ -361,6 +364,37 @@ async function handleApi(req, res, urlPath) {
     return;
   }
 
+  if (urlPath === '/api/peek-confidence' && req.method === 'POST') {
+    const options = await readJson(req);
+    try {
+      if (!lastFileResults.length) {
+        sendJson(res, 200, { ok: false, error: 'Belum ada hasil pindai untuk skor' });
+        return;
+      }
+      const plan = classifyPhotos(lastFileResults, {
+        threshold: options?.threshold ?? lastPlan?.threshold,
+        groupMode: options?.groupMode || lastPlan?.groupMode || 'group',
+        references: lastReferences
+      });
+      const bySrc = {};
+      for (const file of plan.files || []) {
+        const values = Object.values(file.confidenceByCluster || {}).map(Number).filter(Number.isFinite);
+        if (values.length) bySrc[file.src] = Math.max(...values);
+      }
+      for (const cluster of plan.clusters || []) {
+        for (const [src, conf] of Object.entries(cluster.confidenceByFile || {})) {
+          const n = Number(conf);
+          if (!Number.isFinite(n)) continue;
+          bySrc[src] = Math.max(bySrc[src] || 0, n);
+        }
+      }
+      sendJson(res, 200, { ok: true, bySrc });
+    } catch (err) {
+      sendJson(res, 200, { ok: false, error: err.message });
+    }
+    return;
+  }
+
   if (urlPath === '/api/merge-clusters' && req.method === 'POST') {
     const options = await readJson(req);
     if (!lastPlan) {
@@ -458,12 +492,50 @@ async function handleApi(req, res, urlPath) {
     return;
   }
 
+  if (urlPath === '/api/list-reference-preview' && req.method === 'POST') {
+    const options = await readJson(req);
+    try {
+      if (!options?.dir) {
+        sendJson(res, 200, { ok: false, error: 'Folder referensi belum dipilih' });
+        return;
+      }
+      const samples = await listReferenceSamples(options.dir, options?.limit || 5);
+      sendJson(res, 200, { ok: true, samples, count: samples.length });
+    } catch (err) {
+      sendJson(res, 200, { ok: false, error: err.message });
+    }
+    return;
+  }
+
+  if (urlPath === '/api/list-subfolders' && req.method === 'POST') {
+    const options = await readJson(req);
+    try {
+      if (!options?.dir) {
+        sendJson(res, 200, { ok: false, error: 'Folder belum dipilih' });
+        return;
+      }
+      const folders = await listChildFolders(options.dir);
+      sendJson(res, 200, {
+        ok: true,
+        count: folders.length,
+        names: folders.map((item) => path.basename(item))
+      });
+    } catch (err) {
+      sendJson(res, 200, { ok: false, error: err.message });
+    }
+    return;
+  }
+
   if (urlPath === '/api/sample-names' && req.method === 'POST') {
     const options = await readJson(req);
     try {
       sendJson(res, 200, {
         ok: true,
-        names: sampleNames(options?.cultureId || 'indonesia', options?.count || 24)
+        names: sampleNames(
+          options?.cultureIds || options?.cultureId || ['indonesia'],
+          options?.count || 6,
+          Boolean(options?.mixMode)
+        )
       });
     } catch (err) {
       sendJson(res, 200, { ok: false, error: err.message });

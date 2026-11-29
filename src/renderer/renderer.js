@@ -20,7 +20,8 @@ const state = {
   view: localStorage.getItem(VIEW_KEY) || 'preview',
   gridCols: normalizeGridCols(localStorage.getItem(GRID_COLS_KEY)),
   namerDir: null,
-  renamePlan: null
+  renamePlan: null,
+  personDrawerId: null
 };
 
 const els = {
@@ -68,19 +69,35 @@ const els = {
   modeNamer: document.getElementById('mode-namer'),
   modeClassifyPanel: document.getElementById('mode-classify-panel'),
   modeNamerPanel: document.getElementById('mode-namer-panel'),
+  referenceThumbs: document.getElementById('reference-thumbs'),
+  personDrawer: document.getElementById('person-drawer'),
+  personDrawerClose: document.getElementById('person-drawer-close'),
+  personDrawerX: document.getElementById('person-drawer-x'),
+  personDrawerTitle: document.getElementById('person-drawer-title'),
+  personDrawerStats: document.getElementById('person-drawer-stats'),
+  personPhotoGrid: document.getElementById('person-photo-grid'),
   pickNamerDir: document.getElementById('pick-namer-dir'),
   namerDirPath: document.getElementById('namer-dir-path'),
+  namerFolderMeta: document.getElementById('namer-folder-meta'),
+  namerCultureDd: document.getElementById('namer-culture-dd'),
+  namerCultureTrigger: document.getElementById('namer-culture-trigger'),
+  namerCultureSummary: document.getElementById('namer-culture-summary'),
   namerCulture: document.getElementById('namer-culture'),
+  namerMixRow: document.getElementById('namer-mix-row'),
+  namerMixSingle: document.getElementById('namer-mix-single'),
+  namerMixBlend: document.getElementById('namer-mix-blend'),
   namerUseNumber: document.getElementById('namer-use-number'),
   namerStart: document.getElementById('namer-start'),
   namerUseLetter: document.getElementById('namer-use-letter'),
   namerLetter: document.getElementById('namer-letter'),
   namerExample: document.getElementById('namer-example'),
-  namerSampleBtn: document.getElementById('namer-sample-btn'),
-  namerPreviewBtn: document.getElementById('namer-preview-btn'),
+  namerRunBtn: document.getElementById('namer-run-btn'),
   namerApplyBtn: document.getElementById('namer-apply-btn'),
   namerUndoBtn: document.getElementById('namer-undo-btn'),
-  namerResults: document.getElementById('namer-results'),
+  namerDrawer: document.getElementById('namer-drawer'),
+  namerDrawerClose: document.getElementById('namer-drawer-close'),
+  namerDrawerX: document.getElementById('namer-drawer-x'),
+  namerDrawerCancel: document.getElementById('namer-drawer-cancel'),
   namerStats: document.getElementById('namer-stats'),
   namerSampleGrid: document.getElementById('namer-sample-grid'),
   namerRows: document.getElementById('namer-rows')
@@ -171,6 +188,145 @@ function filesForCluster(cluster) {
     .filter(Boolean);
 }
 
+function recomputePlanStats() {
+  if (!state.plan) return;
+  const stats = {
+    total: state.plan.files.length,
+    people: 0,
+    group: 0,
+    unknown: 0,
+    noFace: 0,
+    failed: 0
+  };
+  for (const file of state.plan.files) {
+    if (file.kind === 'person') stats.people += 1;
+    else if (file.kind === 'group') stats.group += 1;
+    else if (file.kind === 'unknown') stats.unknown += 1;
+    else if (file.kind === 'no_face') stats.noFace += 1;
+    else if (file.kind === 'failed') stats.failed += 1;
+  }
+  state.plan.stats = stats;
+}
+
+function confidencePercent(file, clusterId, cluster, enrichBySrc) {
+  const raw = file?.confidenceByCluster?.[clusterId]
+    ?? cluster?.confidenceByFile?.[file?.src]
+    ?? enrichBySrc?.[file?.src];
+  const n = Number(raw);
+  return Number.isFinite(n) ? Math.round(n) : null;
+}
+
+function renderPersonDrawerGrid(clusterId, enrichBySrc) {
+  const cluster = findCluster(clusterId);
+  if (!cluster || !els.personPhotoGrid) return;
+  const files = filesForCluster(cluster);
+  let scored = 0;
+  els.personDrawerTitle.textContent = cluster.name;
+  els.personPhotoGrid.innerHTML = files.map((file) => {
+    const pct = confidencePercent(file, clusterId, cluster, enrichBySrc);
+    if (pct != null) scored += 1;
+    const label = pct != null ? `${pct}%` : '—';
+    return `
+    <figure class="person-photo" data-src="${escapeHtml(file.src)}">
+      <img src="${escapeHtml(mediaUrl(file.src))}" alt="${escapeHtml(file.name)}" loading="lazy" />
+      <span class="person-photo-conf" title="${pct != null ? `Keyakinan ${pct}%` : 'Skor belum tersedia'}">${escapeHtml(label)}</span>
+      <button
+        type="button"
+        class="person-photo-exclude"
+        data-src="${escapeHtml(file.src)}"
+        data-cluster-id="${escapeHtml(clusterId)}"
+        aria-label="Lepas dari ${escapeHtml(cluster.name)}"
+        title="Lepas dari orang ini → _unknown"
+      >${EXCLUDE_ICON}</button>
+    </figure>
+  `;
+  }).join('') || '<p class="preview-empty">Tidak ada foto.</p>';
+  els.personDrawerStats.textContent = scored
+    ? `${files.length} foto · skor dari jarak wajah`
+    : `${files.length} foto · skor belum ada — pindai ulang`;
+}
+
+async function openPersonDrawer(clusterId) {
+  const cluster = findCluster(clusterId);
+  if (!cluster || !els.personDrawer) return;
+  state.personDrawerId = clusterId;
+  renderPersonDrawerGrid(clusterId, null);
+  els.personDrawer.hidden = false;
+  els.personDrawer.setAttribute('aria-hidden', 'false');
+  requestAnimationFrame(() => {
+    requestAnimationFrame(() => els.personDrawer.classList.add('is-open'));
+  });
+
+  const files = filesForCluster(cluster);
+  const missing = files.some((file) => confidencePercent(file, clusterId, cluster, null) == null);
+  if (!missing || !window.api.peekConfidence) return;
+  const result = await window.api.peekConfidence({
+    threshold: state.plan?.threshold ?? Number(els.threshold?.value || 0.58),
+    groupMode: state.plan?.groupMode || selectedValue('group-mode')
+  });
+  if (!result?.ok || state.personDrawerId !== clusterId) return;
+  for (const file of state.plan.files) {
+    const pct = result.bySrc?.[file.src];
+    if (!Number.isFinite(Number(pct))) continue;
+    file.confidenceByCluster = file.confidenceByCluster || {};
+    for (const id of file.clusterIds || []) {
+      if (!Number.isFinite(Number(file.confidenceByCluster[id]))) {
+        file.confidenceByCluster[id] = Number(pct);
+      }
+    }
+  }
+  const live = findCluster(clusterId);
+  if (live) {
+    live.confidenceByFile = { ...(live.confidenceByFile || {}), ...(result.bySrc || {}) };
+  }
+  renderPersonDrawerGrid(clusterId, result.bySrc);
+}
+
+function closePersonDrawer() {
+  if (!els.personDrawer) return;
+  els.personDrawer.classList.remove('is-open');
+  els.personDrawer.setAttribute('aria-hidden', 'true');
+  state.personDrawerId = null;
+  window.setTimeout(() => {
+    if (!els.personDrawer.classList.contains('is-open')) els.personDrawer.hidden = true;
+  }, 280);
+}
+
+function detachFileFromCluster(src, clusterId) {
+  if (!state.plan) return;
+  const file = state.plan.files.find((item) => item.src === src);
+  const cluster = findCluster(clusterId);
+  if (!file || !cluster) return;
+
+  file.clusterIds = (file.clusterIds || []).filter((id) => id !== clusterId);
+  if (file.confidenceByCluster) delete file.confidenceByCluster[clusterId];
+
+  const groupMode = state.plan.groupMode === 'copy-each' ? 'copy-each' : 'group';
+  if (file.kind !== 'failed' && file.kind !== 'no_face') {
+    if (!file.clusterIds.length) file.kind = 'unknown';
+    else if (file.clusterIds.length === 1) file.kind = 'person';
+    else file.kind = groupMode === 'copy-each' ? 'person' : 'group';
+  }
+
+  cluster.filePaths = (cluster.filePaths || []).filter((path) => path !== src);
+  cluster.sampleFiles = (cluster.sampleFiles || []).filter((path) => path !== src);
+  if (cluster.confidenceByFile) delete cluster.confidenceByFile[src];
+  cluster.faceCount = Math.max(0, (cluster.faceCount || 1) - 1);
+
+  const keepDrawer = state.personDrawerId === clusterId && (cluster.filePaths || []).length > 0;
+  if (!(cluster.filePaths || []).length) {
+    state.plan.clusters = state.plan.clusters.filter((item) => item.id !== clusterId);
+    state.excludeIds.delete(clusterId);
+    setMergePicked(clusterId, false);
+    closePersonDrawer();
+  }
+
+  recomputePlanStats();
+  renderPlan(state.plan);
+  if (keepDrawer && findCluster(clusterId)) openPersonDrawer(clusterId);
+  showMessage('Foto dilepas dari orang itu → masuk _unknown saat Terapkan.');
+}
+
 function applyTheme(theme) {
   const next = theme === 'dark' || theme === 'light' ? theme : 'system';
   document.documentElement.dataset.theme = next;
@@ -254,7 +410,7 @@ function setAppMode(mode) {
   els.modeNamer.setAttribute('aria-pressed', String(isNamer));
   if (els.appLede) {
     els.appLede.textContent = isNamer
-      ? 'Generate nama acak {first} {last} lalu rename foto di folder.'
+      ? 'Rename subfolder dengan nama acak.'
       : 'Kelompokkan foto ke folder per orang.';
   }
   if (isNamer) {
@@ -266,10 +422,52 @@ function setAppMode(mode) {
   }
 }
 
+function selectedCultureIds() {
+  return [...els.namerCulture.querySelectorAll('input[type="checkbox"]:checked')].map((el) => el.value);
+}
+
+function selectedCultureLabels() {
+  return [...els.namerCulture.querySelectorAll('label')].filter((label) => (
+    label.querySelector('input')?.checked
+  )).map((label) => label.querySelector('span')?.textContent || '').filter(Boolean);
+}
+
+function isMixMode() {
+  return Boolean(els.namerMixBlend?.checked) && selectedCultureIds().length > 1;
+}
+
+function updateMixRowVisibility() {
+  const multi = selectedCultureIds().length > 1;
+  if (!els.namerMixRow) return;
+  els.namerMixRow.hidden = !multi;
+  if (!multi && els.namerMixSingle) els.namerMixSingle.checked = true;
+}
+
+function updateCultureSummary() {
+  const labels = selectedCultureLabels();
+  if (!labels.length) {
+    els.namerCultureSummary.textContent = 'Pilih gaya';
+    updateMixRowVisibility();
+    return;
+  }
+  if (labels.length <= 2) {
+    els.namerCultureSummary.textContent = labels.join(', ');
+  } else {
+    els.namerCultureSummary.textContent = `${labels[0]} +${labels.length - 1}`;
+  }
+  updateMixRowVisibility();
+}
+
+function setCultureMenuOpen(open) {
+  els.namerCulture.hidden = !open;
+  els.namerCultureTrigger.setAttribute('aria-expanded', String(open));
+}
+
 function namerOptions() {
   return {
     dir: state.namerDir,
-    cultureId: els.namerCulture.value || 'indonesia',
+    cultureIds: selectedCultureIds(),
+    mixMode: isMixMode(),
     useNumber: els.namerUseNumber.checked,
     useLetterPrefix: els.namerUseLetter.checked,
     letterPrefix: (els.namerLetter.value || 'X').trim().charAt(0) || 'X',
@@ -277,15 +475,96 @@ function namerOptions() {
   };
 }
 
-function updateNamerExample() {
+function formatNamerPrefix() {
   const opts = namerOptions();
   const start = Number.isFinite(opts.startNumber) ? opts.startNumber : 1;
   const digits = String(Math.max(0, start)).padStart(3, '0');
-  let prefix = '';
-  if (opts.useNumber && opts.useLetterPrefix) prefix = `${opts.letterPrefix.toUpperCase()}${digits} `;
-  else if (opts.useNumber) prefix = `${digits} `;
-  else if (opts.useLetterPrefix) prefix = `${opts.letterPrefix.toUpperCase()} `;
-  els.namerExample.textContent = `Contoh: ${prefix}Aruna Trunojoyo`;
+  if (opts.useNumber && opts.useLetterPrefix) return `${opts.letterPrefix.toUpperCase()}${digits} `;
+  if (opts.useNumber) return `${digits} `;
+  if (opts.useLetterPrefix) return `${opts.letterPrefix.toUpperCase()} `;
+  return '';
+}
+
+function updateNamerExample(sampleName) {
+  const name = sampleName || els.namerSampleGrid.querySelector('span')?.textContent || 'Aruna Pratama';
+  els.namerExample.textContent = `${formatNamerPrefix()}${name}`;
+}
+
+async function refreshNamerSamples() {
+  const cultureIds = selectedCultureIds();
+  if (!cultureIds.length) {
+    els.namerSampleGrid.innerHTML = '<span>Pilih gaya dulu</span>';
+    updateNamerExample('Aruna Pratama');
+    return;
+  }
+  const result = await window.api.sampleNames({
+    cultureIds,
+    count: 6,
+    mixMode: isMixMode()
+  });
+  if (!result.ok) {
+    els.namerSampleGrid.innerHTML = `<span>${escapeHtml(result.error || 'Gagal')}</span>`;
+    return;
+  }
+  els.namerSampleGrid.innerHTML = result.names.map((name) => `<span>${escapeHtml(name)}</span>`).join('');
+  updateNamerExample(result.names[0]);
+}
+
+function openNamerDrawer() {
+  if (!els.namerDrawer) return;
+  els.namerDrawer.hidden = false;
+  els.namerDrawer.setAttribute('aria-hidden', 'false');
+  requestAnimationFrame(() => {
+    requestAnimationFrame(() => {
+      els.namerDrawer.classList.add('is-open');
+    });
+  });
+}
+
+function closeNamerDrawer() {
+  if (!els.namerDrawer) return;
+  els.namerDrawer.classList.remove('is-open');
+  els.namerDrawer.setAttribute('aria-hidden', 'true');
+  window.setTimeout(() => {
+    if (!els.namerDrawer.classList.contains('is-open')) els.namerDrawer.hidden = true;
+  }, 280);
+}
+
+function renderReferenceThumbs(samples) {
+  if (!els.referenceThumbs) return;
+  if (!samples?.length) {
+    els.referenceThumbs.hidden = true;
+    els.referenceThumbs.innerHTML = '';
+    return;
+  }
+  els.referenceThumbs.hidden = false;
+  els.referenceThumbs.innerHTML = samples.slice(0, 5).map((sample) => `
+    <figure class="reference-thumb">
+      <div class="thumb-frame">
+        <img src="${escapeHtml(mediaUrl(sample.path))}" alt="${escapeHtml(sample.name)}" loading="lazy" />
+      </div>
+      <figcaption class="thumb-name" title="${escapeHtml(sample.name)}">${escapeHtml(sample.name)}</figcaption>
+    </figure>
+  `).join('');
+}
+
+async function refreshReferencePreview(dir) {
+  if (!dir) {
+    renderReferenceThumbs([]);
+    return;
+  }
+  const result = await window.api.listReferencePreview({ dir, limit: 5 });
+  if (!result.ok) {
+    renderReferenceThumbs([]);
+    showMessage(result.error || 'Gagal baca referensi', true);
+    return;
+  }
+  renderReferenceThumbs(result.samples || []);
+  if (!(result.samples || []).length) {
+    showMessage('Folder itu tidak berisi foto (langsung atau di subfolder).', true);
+    return;
+  }
+  showMessage('');
 }
 
 function updateFloatingUi() {
@@ -530,6 +809,10 @@ async function pick(which, title, fallback) {
   const el = which === 'inputDir' ? els.inputPath : which === 'outputDir' ? els.outputPath : els.referencePath;
   el.textContent = shortPath(dir, fallback);
   el.title = dir;
+  if (which === 'referenceDir') {
+    showMessage('');
+    await refreshReferencePreview(dir);
+  }
 }
 
 applyTheme(localStorage.getItem(THEME_KEY) || 'system');
@@ -593,6 +876,31 @@ els.candidateGrid.addEventListener('click', (event) => {
   updateMergeUi();
 });
 
+els.candidateGrid.addEventListener('dblclick', (event) => {
+  const thumb = event.target.closest('.candidate-thumb');
+  const card = event.target.closest('.candidate-card');
+  if (!card) return;
+  event.preventDefault();
+  event.stopPropagation();
+  if (thumb) {
+    state.selectedByCluster[card.dataset.clusterId] = thumb.dataset.src;
+    setCardHero(card, thumb.dataset.src);
+  }
+  openPersonDrawer(card.dataset.clusterId);
+});
+
+els.personPhotoGrid?.addEventListener('click', (event) => {
+  const btn = event.target.closest('.person-photo-exclude');
+  if (!btn) return;
+  event.preventDefault();
+  event.stopPropagation();
+  detachFileFromCluster(btn.dataset.src, btn.dataset.clusterId);
+});
+
+for (const el of [els.personDrawerClose, els.personDrawerX]) {
+  el?.addEventListener('click', closePersonDrawer);
+}
+
 let renameTimer;
 els.candidateGrid.addEventListener('input', (event) => {
   const input = event.target.closest('.candidate-name');
@@ -650,7 +958,7 @@ document.getElementById('pick-output').addEventListener('click', () => {
   pick('outputDir', 'Pilih folder tujuan', 'Pilih folder hasil');
 });
 document.getElementById('pick-reference').addEventListener('click', () => {
-  pick('referenceDir', 'Pilih folder referensi', 'Subfolder per orang, atau kosongkan');
+  pick('referenceDir', 'Pilih folder orang tertarget', 'Folder orang, atau induk berisi subfolder per orang');
 });
 
 function syncThresholdUi() {
@@ -878,73 +1186,114 @@ els.modeNamer.addEventListener('click', () => setAppMode('namer'));
 async function loadCultures() {
   const result = await window.api.listCultures();
   if (!result.ok) return;
-  els.namerCulture.innerHTML = result.cultures.map((c) => (
-    `<option value="${escapeHtml(c.id)}">${escapeHtml(c.label)}</option>`
-  )).join('');
-  els.namerCulture.value = 'indonesia';
+  els.namerCulture.innerHTML = result.cultures.map((c, index) => `
+    <label>
+      <input type="checkbox" value="${escapeHtml(c.id)}" ${index === 0 ? 'checked' : ''} />
+      <span>${escapeHtml(c.label)}</span>
+    </label>
+  `).join('');
+  updateCultureSummary();
+  await refreshNamerSamples();
+}
+
+async function refreshFolderMeta(dir) {
+  if (!els.namerFolderMeta) return;
+  if (!dir) {
+    els.namerFolderMeta.hidden = true;
+    els.namerFolderMeta.textContent = '';
+    return;
+  }
+  els.namerFolderMeta.hidden = false;
+  els.namerFolderMeta.textContent = 'Menghitung subfolder…';
+  const result = await window.api.listSubfolders({ dir });
+  if (!result.ok) {
+    els.namerFolderMeta.textContent = result.error || 'Gagal baca subfolder';
+    return;
+  }
+  els.namerFolderMeta.textContent = result.count
+    ? `${result.count} subfolder siap di-rename`
+    : 'Tidak ada subfolder';
 }
 
 els.pickNamerDir.addEventListener('click', async () => {
-  const dir = await window.api.pickDir('Pilih folder foto untuk rename');
+  const dir = await window.api.pickDir('Pilih folder induk (berisi subfolder)');
   if (!dir) return;
   state.namerDir = dir;
-  els.namerDirPath.textContent = shortPath(dir, 'Pilih folder yang berisi foto');
+  els.namerDirPath.textContent = shortPath(dir, 'Pilih folder yang berisi subfolder');
   els.namerDirPath.title = dir;
   state.renamePlan = null;
-  els.namerApplyBtn.disabled = true;
+  await refreshFolderMeta(dir);
 });
 
-for (const el of [els.namerUseNumber, els.namerUseLetter, els.namerStart, els.namerLetter, els.namerCulture]) {
-  el.addEventListener('input', updateNamerExample);
-  el.addEventListener('change', updateNamerExample);
+els.namerCultureTrigger.addEventListener('click', (event) => {
+  event.stopPropagation();
+  setCultureMenuOpen(els.namerCulture.hidden);
+});
+
+els.namerCulture.addEventListener('click', (event) => {
+  event.stopPropagation();
+});
+
+els.namerCulture.addEventListener('change', () => {
+  updateCultureSummary();
+  refreshNamerSamples();
+});
+
+for (const el of [els.namerMixSingle, els.namerMixBlend]) {
+  el?.addEventListener('change', () => refreshNamerSamples());
 }
 
-els.namerSampleBtn.addEventListener('click', async () => {
-  const result = await window.api.sampleNames({
-    cultureId: els.namerCulture.value || 'indonesia',
-    count: 24
-  });
-  if (!result.ok) {
-    showMessage(result.error || 'Gagal generate contoh.', true);
-    return;
-  }
-  els.namerResults.hidden = false;
-  els.namerSampleGrid.hidden = false;
-  els.namerRows.innerHTML = '';
-  els.namerStats.textContent = `24 contoh · gaya ${els.namerCulture.selectedOptions[0]?.textContent || ''}`;
-  els.namerSampleGrid.innerHTML = result.names.map((name) => `<span>${escapeHtml(name)}</span>`).join('');
-  showMessage('Contoh nama digenerate ulang (acak, unik dalam batch).');
+document.addEventListener('click', (event) => {
+  if (!els.namerCultureDd?.contains(event.target)) setCultureMenuOpen(false);
 });
 
-els.namerPreviewBtn.addEventListener('click', async () => {
+for (const el of [els.namerUseNumber, els.namerUseLetter, els.namerStart, els.namerLetter]) {
+  el.addEventListener('input', () => updateNamerExample());
+  el.addEventListener('change', () => updateNamerExample());
+}
+
+els.namerRunBtn.addEventListener('click', async () => {
   const opts = namerOptions();
   if (!opts.dir) {
-    showMessage('Pilih folder foto dulu.', true);
+    showMessage('Pilih folder induk dulu.', true);
     return;
   }
-  const result = await window.api.previewRename(opts);
-  if (!result.ok) {
-    showMessage(result.error || 'Gagal generate pratinjau.', true);
+  if (!opts.cultureIds.length) {
+    showMessage('Pilih minimal satu gaya nama.', true);
+    return;
+  }
+  setCultureMenuOpen(false);
+  showMessage('');
+  els.namerRunBtn.disabled = true;
+  let result;
+  try {
+    result = await window.api.previewRename(opts);
+  } catch (err) {
+    showMessage(err.message || 'Gagal membuat pratinjau.', true);
+    els.namerRunBtn.disabled = false;
+    return;
+  }
+  els.namerRunBtn.disabled = false;
+  if (!result?.ok) {
+    showMessage(result?.error || 'Gagal membuat pratinjau.', true);
     return;
   }
   state.renamePlan = result;
-  els.namerApplyBtn.disabled = false;
-  els.namerResults.hidden = false;
-  els.namerSampleGrid.hidden = true;
-  els.namerStats.textContent = `${result.count} foto · siap di-rename`;
-  els.namerRows.innerHTML = result.items.slice(0, 400).map((item) => `
+  els.namerStats.textContent = `${result.count} subfolder`;
+  els.namerRows.innerHTML = (result.items || []).slice(0, 500).map((item) => `
     <tr>
       <td>${escapeHtml(item.fromName)}</td>
       <td>${escapeHtml(item.toName)}</td>
     </tr>
-  `).join('') + (result.items.length > 400
-    ? `<tr><td colspan="2">dan ${result.items.length - 400} file lainnya</td></tr>`
+  `).join('') + ((result.items || []).length > 500
+    ? `<tr><td colspan="2">+${result.items.length - 500} lagi</td></tr>`
     : '');
-  showMessage('Pratinjau siap. Cek daftar lalu Terapkan rename.');
+  openNamerDrawer();
 });
 
 els.namerApplyBtn.addEventListener('click', async () => {
   if (!state.renamePlan) return;
+  closeNamerDrawer();
   openWorkModal('move');
   els.workModalTitle.textContent = 'Rename…';
   els.workModal.dataset.action = 'copy';
@@ -957,13 +1306,16 @@ els.namerApplyBtn.addEventListener('click', async () => {
   }
   els.namerUndoBtn.hidden = false;
   state.renamePlan = null;
-  els.namerApplyBtn.disabled = true;
   finishWorkModal({
     ok: true,
     title: 'Rename selesai',
-    detail: `${result.renamed} file diganti nama${result.failed ? ` · ${result.failed} gagal` : ''}.`
+    detail: `${result.renamed} subfolder diganti nama${result.failed ? ` · ${result.failed} gagal` : ''}.`
   });
 });
+
+for (const el of [els.namerDrawerClose, els.namerDrawerX, els.namerDrawerCancel]) {
+  el.addEventListener('click', closeNamerDrawer);
+}
 
 els.namerUndoBtn.addEventListener('click', async () => {
   setBusy(true);
@@ -974,10 +1326,7 @@ els.namerUndoBtn.addEventListener('click', async () => {
     return;
   }
   els.namerUndoBtn.hidden = true;
-  showMessage(`Urungkan rename: ${result.undone} file.${result.failed?.length ? ` ${result.failed.length} gagal.` : ''}`);
+  showMessage(`Urungkan: ${result.undone} subfolder.${result.failed?.length ? ` ${result.failed.length} gagal.` : ''}`);
 });
 
-loadCultures().then(() => {
-  updateNamerExample();
-  setAppMode(state.mode);
-});
+loadCultures().then(() => setAppMode(state.mode));
