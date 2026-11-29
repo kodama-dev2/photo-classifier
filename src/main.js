@@ -5,6 +5,13 @@ const { pathToFileURL } = require('url');
 const { Worker } = require('worker_threads');
 const { listPhotos, classifyPhotos, mergeClusters, applyMoves, undoMoves } = require('./sorter');
 const { checkForUpdate, downloadUpdate } = require('./updater');
+const {
+  listCultures,
+  buildRenamePlan,
+  applyRenamePlan,
+  undoRename,
+  sampleNames
+} = require('./namer');
 
 protocol.registerSchemesAsPrivileged([
   {
@@ -34,6 +41,7 @@ let lastFileResults = [];
 let lastReferences = [];
 let lastPlan = null;
 let lastLog = null;
+let lastRenameLog = null;
 let lastOutputDir = null;
 
 function modelDir() {
@@ -342,6 +350,54 @@ ipcMain.handle('undo', async () => {
     const result = await undoMoves(lastLog);
     lastLog = null;
     return { ok: true, ...result };
+  } catch (err) {
+    return { ok: false, error: err.message };
+  } finally {
+    busy = false;
+  }
+});
+
+ipcMain.handle('list-cultures', () => ({ ok: true, cultures: listCultures() }));
+
+ipcMain.handle('sample-names', async (_event, options) => {
+  try {
+    const names = sampleNames(options?.cultureId || 'indonesia', options?.count || 24);
+    return { ok: true, names };
+  } catch (err) {
+    return { ok: false, error: err.message };
+  }
+});
+
+ipcMain.handle('preview-rename', async (_event, options) => {
+  try {
+    return await buildRenamePlan(options || {});
+  } catch (err) {
+    return { ok: false, error: err.message };
+  }
+});
+
+ipcMain.handle('apply-rename', async (_event, plan) => {
+  if (busy) return { ok: false, error: 'Pekerjaan lain masih berjalan' };
+  busy = true;
+  try {
+    const result = await applyRenamePlan(plan);
+    if (result.ok) lastRenameLog = result.log;
+    return result;
+  } catch (err) {
+    return { ok: false, error: err.message };
+  } finally {
+    busy = false;
+  }
+});
+
+ipcMain.handle('undo-rename', async () => {
+  if (!lastRenameLog) return { ok: false, error: 'Tidak ada rename yang bisa diurungkan' };
+  if (busy) return { ok: false, error: 'Pekerjaan lain masih berjalan' };
+  busy = true;
+  try {
+    const result = await undoRename(lastRenameLog);
+    if (result.ok) lastRenameLog = null;
+    return result;
   } catch (err) {
     return { ok: false, error: err.message };
   } finally {

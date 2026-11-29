@@ -4,7 +4,10 @@ const GRID_COLS_KEY = 'photo-classifier-grid-cols';
 
 const EXCLUDE_ICON = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>`;
 
+const MODE_KEY = 'photo-classifier-mode';
+
 const state = {
+  mode: localStorage.getItem(MODE_KEY) === 'namer' ? 'namer' : 'classify',
   inputDir: null,
   outputDir: null,
   referenceDir: null,
@@ -15,7 +18,9 @@ const state = {
   mergeOrder: [],
   excludeIds: new Set(),
   view: localStorage.getItem(VIEW_KEY) || 'preview',
-  gridCols: normalizeGridCols(localStorage.getItem(GRID_COLS_KEY))
+  gridCols: normalizeGridCols(localStorage.getItem(GRID_COLS_KEY)),
+  namerDir: null,
+  renamePlan: null
 };
 
 const els = {
@@ -57,7 +62,28 @@ const els = {
   tabList: document.getElementById('tab-list'),
   themeBtn: document.getElementById('theme-btn'),
   appVersion: document.getElementById('app-version'),
-  updateBtn: document.getElementById('update-btn')
+  updateBtn: document.getElementById('update-btn'),
+  appLede: document.getElementById('app-lede'),
+  modeClassify: document.getElementById('mode-classify'),
+  modeNamer: document.getElementById('mode-namer'),
+  modeClassifyPanel: document.getElementById('mode-classify-panel'),
+  modeNamerPanel: document.getElementById('mode-namer-panel'),
+  pickNamerDir: document.getElementById('pick-namer-dir'),
+  namerDirPath: document.getElementById('namer-dir-path'),
+  namerCulture: document.getElementById('namer-culture'),
+  namerUseNumber: document.getElementById('namer-use-number'),
+  namerStart: document.getElementById('namer-start'),
+  namerUseLetter: document.getElementById('namer-use-letter'),
+  namerLetter: document.getElementById('namer-letter'),
+  namerExample: document.getElementById('namer-example'),
+  namerSampleBtn: document.getElementById('namer-sample-btn'),
+  namerPreviewBtn: document.getElementById('namer-preview-btn'),
+  namerApplyBtn: document.getElementById('namer-apply-btn'),
+  namerUndoBtn: document.getElementById('namer-undo-btn'),
+  namerResults: document.getElementById('namer-results'),
+  namerStats: document.getElementById('namer-stats'),
+  namerSampleGrid: document.getElementById('namer-sample-grid'),
+  namerRows: document.getElementById('namer-rows')
 };
 
 function normalizeGridCols(value) {
@@ -216,7 +242,57 @@ function syncCardPickState(card) {
   }
 }
 
+function setAppMode(mode) {
+  state.mode = mode === 'namer' ? 'namer' : 'classify';
+  localStorage.setItem(MODE_KEY, state.mode);
+  const isNamer = state.mode === 'namer';
+  els.modeClassifyPanel.hidden = isNamer;
+  els.modeNamerPanel.hidden = !isNamer;
+  els.modeClassify.classList.toggle('active', !isNamer);
+  els.modeNamer.classList.toggle('active', isNamer);
+  els.modeClassify.setAttribute('aria-pressed', String(!isNamer));
+  els.modeNamer.setAttribute('aria-pressed', String(isNamer));
+  if (els.appLede) {
+    els.appLede.textContent = isNamer
+      ? 'Generate nama acak {first} {last} lalu rename foto di folder.'
+      : 'Kelompokkan foto ke folder per orang.';
+  }
+  if (isNamer) {
+    els.floatingActions.hidden = true;
+    els.modelStatus.hidden = true;
+  } else {
+    els.modelStatus.hidden = false;
+    updateFloatingUi();
+  }
+}
+
+function namerOptions() {
+  return {
+    dir: state.namerDir,
+    cultureId: els.namerCulture.value || 'indonesia',
+    useNumber: els.namerUseNumber.checked,
+    useLetterPrefix: els.namerUseLetter.checked,
+    letterPrefix: (els.namerLetter.value || 'X').trim().charAt(0) || 'X',
+    startNumber: Number(els.namerStart.value || 1)
+  };
+}
+
+function updateNamerExample() {
+  const opts = namerOptions();
+  const start = Number.isFinite(opts.startNumber) ? opts.startNumber : 1;
+  const digits = String(Math.max(0, start)).padStart(3, '0');
+  let prefix = '';
+  if (opts.useNumber && opts.useLetterPrefix) prefix = `${opts.letterPrefix.toUpperCase()}${digits} `;
+  else if (opts.useNumber) prefix = `${digits} `;
+  else if (opts.useLetterPrefix) prefix = `${opts.letterPrefix.toUpperCase()} `;
+  els.namerExample.textContent = `Contoh: ${prefix}Aruna Trunojoyo`;
+}
+
 function updateFloatingUi() {
+  if (state.mode !== 'classify') {
+    els.floatingActions.hidden = true;
+    return;
+  }
   const hasPlan = Boolean(state.plan);
   els.floatingActions.hidden = !hasPlan;
   if (!hasPlan) return;
@@ -795,3 +871,113 @@ window.api.getAppInfo().then((info) => {
 });
 
 refreshUpdateState(true);
+
+els.modeClassify.addEventListener('click', () => setAppMode('classify'));
+els.modeNamer.addEventListener('click', () => setAppMode('namer'));
+
+async function loadCultures() {
+  const result = await window.api.listCultures();
+  if (!result.ok) return;
+  els.namerCulture.innerHTML = result.cultures.map((c) => (
+    `<option value="${escapeHtml(c.id)}">${escapeHtml(c.label)}</option>`
+  )).join('');
+  els.namerCulture.value = 'indonesia';
+}
+
+els.pickNamerDir.addEventListener('click', async () => {
+  const dir = await window.api.pickDir('Pilih folder foto untuk rename');
+  if (!dir) return;
+  state.namerDir = dir;
+  els.namerDirPath.textContent = shortPath(dir, 'Pilih folder yang berisi foto');
+  els.namerDirPath.title = dir;
+  state.renamePlan = null;
+  els.namerApplyBtn.disabled = true;
+});
+
+for (const el of [els.namerUseNumber, els.namerUseLetter, els.namerStart, els.namerLetter, els.namerCulture]) {
+  el.addEventListener('input', updateNamerExample);
+  el.addEventListener('change', updateNamerExample);
+}
+
+els.namerSampleBtn.addEventListener('click', async () => {
+  const result = await window.api.sampleNames({
+    cultureId: els.namerCulture.value || 'indonesia',
+    count: 24
+  });
+  if (!result.ok) {
+    showMessage(result.error || 'Gagal generate contoh.', true);
+    return;
+  }
+  els.namerResults.hidden = false;
+  els.namerSampleGrid.hidden = false;
+  els.namerRows.innerHTML = '';
+  els.namerStats.textContent = `24 contoh · gaya ${els.namerCulture.selectedOptions[0]?.textContent || ''}`;
+  els.namerSampleGrid.innerHTML = result.names.map((name) => `<span>${escapeHtml(name)}</span>`).join('');
+  showMessage('Contoh nama digenerate ulang (acak, unik dalam batch).');
+});
+
+els.namerPreviewBtn.addEventListener('click', async () => {
+  const opts = namerOptions();
+  if (!opts.dir) {
+    showMessage('Pilih folder foto dulu.', true);
+    return;
+  }
+  const result = await window.api.previewRename(opts);
+  if (!result.ok) {
+    showMessage(result.error || 'Gagal generate pratinjau.', true);
+    return;
+  }
+  state.renamePlan = result;
+  els.namerApplyBtn.disabled = false;
+  els.namerResults.hidden = false;
+  els.namerSampleGrid.hidden = true;
+  els.namerStats.textContent = `${result.count} foto · siap di-rename`;
+  els.namerRows.innerHTML = result.items.slice(0, 400).map((item) => `
+    <tr>
+      <td>${escapeHtml(item.fromName)}</td>
+      <td>${escapeHtml(item.toName)}</td>
+    </tr>
+  `).join('') + (result.items.length > 400
+    ? `<tr><td colspan="2">dan ${result.items.length - 400} file lainnya</td></tr>`
+    : '');
+  showMessage('Pratinjau siap. Cek daftar lalu Terapkan rename.');
+});
+
+els.namerApplyBtn.addEventListener('click', async () => {
+  if (!state.renamePlan) return;
+  openWorkModal('move');
+  els.workModalTitle.textContent = 'Rename…';
+  els.workModal.dataset.action = 'copy';
+  setBusy(true);
+  const result = await window.api.applyRename(state.renamePlan);
+  setBusy(false);
+  if (!result.ok) {
+    finishWorkModal({ ok: false, title: 'Rename gagal', detail: result.error || 'Gagal rename.' });
+    return;
+  }
+  els.namerUndoBtn.hidden = false;
+  state.renamePlan = null;
+  els.namerApplyBtn.disabled = true;
+  finishWorkModal({
+    ok: true,
+    title: 'Rename selesai',
+    detail: `${result.renamed} file diganti nama${result.failed ? ` · ${result.failed} gagal` : ''}.`
+  });
+});
+
+els.namerUndoBtn.addEventListener('click', async () => {
+  setBusy(true);
+  const result = await window.api.undoRename();
+  setBusy(false);
+  if (!result.ok) {
+    showMessage(result.error, true);
+    return;
+  }
+  els.namerUndoBtn.hidden = true;
+  showMessage(`Urungkan rename: ${result.undone} file.${result.failed?.length ? ` ${result.failed.length} gagal.` : ''}`);
+});
+
+loadCultures().then(() => {
+  updateNamerExample();
+  setAppMode(state.mode);
+});

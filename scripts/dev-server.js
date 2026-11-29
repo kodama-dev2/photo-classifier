@@ -16,6 +16,13 @@ const {
   applyMoves,
   undoMoves
 } = require('../src/sorter');
+const {
+  listCultures,
+  buildRenamePlan,
+  applyRenamePlan,
+  undoRename,
+  sampleNames
+} = require('../src/namer');
 
 const ROOT = path.join(__dirname, '..');
 const RENDERER = path.join(ROOT, 'src', 'renderer');
@@ -53,6 +60,7 @@ let lastFileResults = [];
 let lastReferences = [];
 let lastPlan = null;
 let lastLog = null;
+let lastRenameLog = null;
 let lastOutputDir = null;
 
 function broadcast(event, data) {
@@ -437,6 +445,75 @@ async function handleApi(req, res, urlPath) {
       const result = await undoMoves(lastLog);
       lastLog = null;
       sendJson(res, 200, { ok: true, ...result });
+    } catch (err) {
+      sendJson(res, 200, { ok: false, error: err.message });
+    } finally {
+      busy = false;
+    }
+    return;
+  }
+
+  if (urlPath === '/api/list-cultures' && req.method === 'GET') {
+    sendJson(res, 200, { ok: true, cultures: listCultures() });
+    return;
+  }
+
+  if (urlPath === '/api/sample-names' && req.method === 'POST') {
+    const options = await readJson(req);
+    try {
+      sendJson(res, 200, {
+        ok: true,
+        names: sampleNames(options?.cultureId || 'indonesia', options?.count || 24)
+      });
+    } catch (err) {
+      sendJson(res, 200, { ok: false, error: err.message });
+    }
+    return;
+  }
+
+  if (urlPath === '/api/preview-rename' && req.method === 'POST') {
+    const options = await readJson(req);
+    try {
+      sendJson(res, 200, await buildRenamePlan(options || {}));
+    } catch (err) {
+      sendJson(res, 200, { ok: false, error: err.message });
+    }
+    return;
+  }
+
+  if (urlPath === '/api/apply-rename' && req.method === 'POST') {
+    if (busy) {
+      sendJson(res, 200, { ok: false, error: 'Pekerjaan lain masih berjalan' });
+      return;
+    }
+    const plan = await readJson(req);
+    busy = true;
+    try {
+      const result = await applyRenamePlan(plan);
+      if (result.ok) lastRenameLog = result.log;
+      sendJson(res, 200, result);
+    } catch (err) {
+      sendJson(res, 200, { ok: false, error: err.message });
+    } finally {
+      busy = false;
+    }
+    return;
+  }
+
+  if (urlPath === '/api/undo-rename' && req.method === 'POST') {
+    if (!lastRenameLog) {
+      sendJson(res, 200, { ok: false, error: 'Tidak ada rename yang bisa diurungkan' });
+      return;
+    }
+    if (busy) {
+      sendJson(res, 200, { ok: false, error: 'Pekerjaan lain masih berjalan' });
+      return;
+    }
+    busy = true;
+    try {
+      const result = await undoRename(lastRenameLog);
+      if (result.ok) lastRenameLog = null;
+      sendJson(res, 200, result);
     } catch (err) {
       sendJson(res, 200, { ok: false, error: err.message });
     } finally {

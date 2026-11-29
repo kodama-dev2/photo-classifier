@@ -29,5 +29,10 @@ contextBridge.exposeInMainWorld('api', {
   cancel: () => ipcRenderer.invoke('cancel'),
   apply: (options) => ipcRenderer.invoke('apply', options),
   undo: () => ipcRenderer.invoke('undo'),
-  reveal: (targetPath) => ipcRenderer.invoke('reveal', targetPath)
+  reveal: (targetPath) => ipcRenderer.invoke('reveal', targetPath),
+  listCultures: () => ipcRenderer.invoke('list-cultures'),
+  sampleNames: (options) => ipcRenderer.invoke('sample-names', options),
+  previewRename: (options) => ipcRenderer.invoke('preview-rename', options),
+  applyRename: (plan) => ipcRenderer.invoke('apply-rename', plan),
+  undoRename: () => ipcRenderer.invoke('undo-rename')
 });

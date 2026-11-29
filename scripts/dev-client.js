@@ -72,6 +72,11 @@
     cancel: () => post('/api/cancel', {}),
     apply: (options) => post('/api/apply', options),
     undo: () => post('/api/undo', {}),
-    reveal: (targetPath) => post('/api/reveal', { targetPath })
+    reveal: (targetPath) => post('/api/reveal', { targetPath }),
+    listCultures: () => get('/api/list-cultures'),
+    sampleNames: (options) => post('/api/sample-names', options),
+    previewRename: (options) => post('/api/preview-rename', options),
+    applyRename: (plan) => post('/api/apply-rename', plan),
+    undoRename: () => post('/api/undo-rename', {})
   };
 })();

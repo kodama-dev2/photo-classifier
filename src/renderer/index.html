@@ -22,7 +22,7 @@
         <div class="brand">
           <h1>Photo Classifier</h1>
           <p class="byline">by gemadipada · <span id="app-version">v…</span></p>
-          <p class="lede">Kelompokkan foto ke folder per orang.</p>
+          <p class="lede" id="app-lede">Kelompokkan foto ke folder per orang.</p>
         </div>
         <div class="topbar-right">
           <p id="model-status" class="status" data-state="loading" aria-live="polite">Memuat model…</p>
@@ -41,6 +41,12 @@
         </div>
       </header>
 
+      <nav class="mode-nav segment" aria-label="Menu aplikasi">
+        <button type="button" class="tab active" id="mode-classify" data-mode="classify" aria-pressed="true">Klasifikasi wajah</button>
+        <button type="button" class="tab" id="mode-namer" data-mode="namer" aria-pressed="false">Nama otomatis</button>
+      </nav>
+
+      <div id="mode-classify-panel">
       <section class="sheet sheet-setup" aria-labelledby="setup-title">
         <h2 id="setup-title" class="sr-only">Pengaturan</h2>
 
@@ -154,6 +160,77 @@
           </table>
         </div>
       </section>
+      </div>
+
+      <div id="mode-namer-panel" hidden>
+        <section class="sheet sheet-namer" aria-labelledby="namer-title">
+          <div class="namer-head">
+            <div>
+              <h2 id="namer-title">Nama otomatis</h2>
+              <p class="namer-sub">Format <code>{first} {last}</code> · tiap bagian 2–5 suku kata acak · unik dalam satu batch</p>
+            </div>
+          </div>
+
+          <div class="folder-row">
+            <label class="field grow">
+              <span class="label">Folder foto</span>
+              <button type="button" class="path-btn" id="pick-namer-dir">
+                <span id="namer-dir-path" class="path">Pilih folder yang berisi foto</span>
+              </button>
+            </label>
+            <label class="field">
+              <span class="label">Gaya nama</span>
+              <select id="namer-culture" class="select-input" aria-label="Gaya nama"></select>
+            </label>
+          </div>
+
+          <div class="namer-options">
+            <label class="switch-field">
+              <input type="checkbox" id="namer-use-number" checked />
+              <span>Nomor di depan</span>
+            </label>
+            <label class="field compact">
+              <span class="label">Mulai dari</span>
+              <input type="number" id="namer-start" class="number-input" min="0" value="1" />
+            </label>
+            <label class="switch-field">
+              <input type="checkbox" id="namer-use-letter" />
+              <span>Prefix huruf</span>
+            </label>
+            <label class="field compact">
+              <span class="label">Huruf</span>
+              <input type="text" id="namer-letter" class="letter-input" maxlength="1" value="X" />
+            </label>
+            <p class="namer-example" id="namer-example">Contoh: 001 Aruna Trunojoyo</p>
+          </div>
+
+          <div class="namer-actions">
+            <button type="button" class="btn glass-btn" id="namer-sample-btn">Lihat contoh nama</button>
+            <button type="button" class="btn btn-scan glass-btn" id="namer-preview-btn">Generate pratinjau</button>
+            <button type="button" class="btn btn-apply glass-btn" id="namer-apply-btn" data-action="move" disabled>Terapkan rename</button>
+            <button type="button" class="btn glass-btn" id="namer-undo-btn" hidden>Urungkan rename</button>
+          </div>
+        </section>
+
+        <section class="sheet namer-results" id="namer-results" hidden>
+          <div class="results-bar">
+            <div>
+              <h2>Pratinjau nama</h2>
+              <p class="stats" id="namer-stats"></p>
+            </div>
+          </div>
+          <div class="namer-sample-grid" id="namer-sample-grid" hidden></div>
+          <table class="file-table namer-table">
+            <thead>
+              <tr>
+                <th>Sebelum</th>
+                <th>Sesudah</th>
+              </tr>
+            </thead>
+            <tbody id="namer-rows"></tbody>
+          </table>
+        </section>
+      </div>
     </div>
 
     <div class="floating-actions" id="floating-actions" hidden>
